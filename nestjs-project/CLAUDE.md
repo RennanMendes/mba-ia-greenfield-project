@@ -13,6 +13,8 @@ docker compose ps   # all services must show status "running"
 Then verify each infrastructure service is actually ready to accept connections — not just running:
 
 - **PostgreSQL:** `docker compose exec db pg_isready -U streamtube` — expect `accepting connections`
+- **Redis:** `docker compose exec redis redis-cli ping` — expect `PONG`
+- **Storage (SeaweedFS):** `docker compose ps storage` must show `healthy` (healthcheck: `GET http://127.0.0.1:8333/status`)
 
 Only start the NestJS dev server (`npm run start:dev`) when the user **explicitly** asks to run the application — never as part of "start the environment".
 
@@ -34,6 +36,10 @@ docker compose exec nestjs-api npm run start:dev
 Services:
 - `nestjs-api` — NestJS API, port `3000`
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `mailpit` — SMTP `1025`, web UI `8025`
+- `redis` — Redis 7.4 (BullMQ queue), port `6379`
+- `storage` — SeaweedFS `4.55` exposing an S3 API on port `8333` (bucket `streamtube`, created with CORS by `StorageBootstrapService` at boot; credentials in `docker/seaweedfs-s3.json`, must match `S3_ACCESS_KEY`/`S3_SECRET_KEY`)
+- `worker` — the video worker (`npm run start:worker`, same image as `nestjs-api`, includes `ffmpeg`/`ffprobe`); no HTTP port
 
 All verification and teardown commands run on the **host machine**:
 
@@ -62,6 +68,9 @@ docker compose down
 npm run start:dev                        # Dev server with hot-reload
 npm run build                            # Compile to dist/
 npm run start:prod                       # Run compiled build
+npm run start:worker                     # Video worker (ts-node); the `worker` compose service runs this
+npm run start:worker:prod                # Compiled worker: node dist/worker
+npm run openapi:export                   # Regenerate openapi.json (commit it with API changes)
 
 npm test                                 # Unit tests
 npm run test:watch                       # Unit tests in watch mode
@@ -92,6 +101,8 @@ docker compose exec nestjs-api npm run test:e2e   # already configured
 ```
 
 Parallel execution causes FK violations, deadlocks, and cross-suite contamination because suites truncate or seed shared tables concurrently.
+
+**Stop the `worker` service before running tests that use the queue** (`docker compose stop worker`): the integration/e2e suites start their own in-process worker on the same `video-processing` queue, and the compose worker would steal their jobs. Tests also need `redis` and `storage` healthy (`docker compose up -d redis storage`). `src/test/setup-env.ts` (jest `setupFiles`) signs presigned URLs against `S3_ENDPOINT` instead of the browser-facing `S3_PUBLIC_ENDPOINT`; tests generate their media with `ffmpeg -f lavfi` (`src/test/media-fixtures.ts`) — no video files are committed, and the 10 GiB limit is exercised through the declared `size_bytes` only.
 
 During active development, run only the tests related to the file being changed (`npm test -- path/to/file.spec.ts`). Before declaring a task done, run the full suite — see the global `CLAUDE.md` → "Definition of Done (Technical)".
 
@@ -148,6 +159,19 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 
 - Each domain feature gets its own module (e.g., `UsersModule`, `VideosModule`) registered in `AppModule`
 - Controllers handle HTTP routing; Services hold business logic; both are scoped to their module
+- Two entrypoints share the same domain code: `src/main.ts` (HTTP API, `AppModule`) and `src/worker.ts` (no HTTP, `WorkerModule`). Both load the same config (`src/config/config-module-options.ts`) and database (`src/database/database.module.ts`)
+
+## Videos: upload, processing and delivery
+
+The API never receives video bytes. Flow (`src/videos/`, `src/storage/`, `src/queue/`, `src/media/`):
+
+1. `POST /videos/uploads` creates the draft (`status: uploading`, 11-char base62 `public_id`) and opens an S3 multipart upload (64 MiB parts, 10 GiB max, `mp4`/`mov`/`mkv`/`webm`).
+2. `POST /videos/:publicId/upload/parts` returns presigned `PUT` URLs; the browser uploads each part straight to the `storage` service (`GET .../upload/parts` lists stored parts to resume).
+3. `POST /videos/:publicId/upload/complete` verifies parts/ETags/size server-side (row locked, so concurrent calls give one `202` and one `409`), sets `processing` and enqueues a BullMQ job (`video-processing` queue, `jobId = videoId`, 3 attempts with exponential backoff). `DELETE /videos/:publicId/upload` aborts.
+4. The `worker` (`src/videos/processing/`) runs `ffprobe` over a presigned URL (download fallback), stores duration/dimensions/metadata, extracts a 1280×720 JPEG thumbnail at 10% of the duration and sets `ready`; permanent failures (`PROBE_FAILED`, `NO_VIDEO_STREAM`, `UNSUPPORTED_CONTAINER`, `SIZE_MISMATCH`, `THUMBNAIL_FAILED`) and exhausted retries (`RETRIES_EXHAUSTED`) set `failed` with `failure_reason`. A repeatable `reap-stale-videos` job (every 15 min) expires `uploading` videos older than 24 h (`UPLOAD_EXPIRED`) and re-enqueues `processing` videos older than 1 h with no active job.
+5. `GET /videos/:publicId` (public when `ready`, otherwise owner-only — everybody else gets `404`) and `GET .../stream|download|thumbnail` (JSON `{ url, expires_in }` with 1 h presigned URLs; `409 VIDEO_NOT_READY` for the owner of a non-ready video). These routes use `@OptionalAuth()`: a valid Bearer token identifies the owner, an invalid one is treated as anonymous.
+
+Configuration: `S3_*`, `REDIS_*`, `VIDEO_*` variables (see `.env.example`; Joi-validated in `src/config/env.validation.ts`). `S3_ENDPOINT` is the Compose-internal host; `S3_PUBLIC_ENDPOINT` is only used to sign browser-facing URLs (see the root `CLAUDE.md` for this exception to the "never `localhost`" rule). S3 clients must keep `requestChecksumCalculation: 'WHEN_REQUIRED'`, otherwise presigned `UploadPart` URLs are rejected by SeaweedFS (`BadDigest`). `@nestjs/bullmq` is pinned to `^11` (v12 is ESM-only) and `ioredis` is an explicit dependency (bullmq 6 no longer bundles it).
 
 ## Code Conventions
 
