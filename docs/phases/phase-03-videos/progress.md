@@ -113,6 +113,7 @@
 - **Observations:** 
   - `VideoQueueProducer.enqueueProcessing` removes a retained *failed* job with the same id first: otherwise `queue.add` silently ignores the duplicate jobId and the reaper could never re-enqueue that video.
   - `VideoProcessingModule` now imports `QueueModule`; the reaper scheduler registers in the worker only (API does not import this module).
+  - Post-phase fix (`bugfix/phase-03-test-teardown`): `video-processing.service.integration-spec.ts` destroyed only the DataSource, so the BullMQ connection opened through `QueueModule` stayed open and `npm test` never exited after all suites passed. The suite now calls `moduleRef.close()` in `afterAll`.
 
 ### SI-03.16
 - **Status:** completed
