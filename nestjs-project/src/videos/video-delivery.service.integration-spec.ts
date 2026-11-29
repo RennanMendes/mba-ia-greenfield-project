@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ConfigModule } from '@nestjs/config';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
@@ -23,6 +23,7 @@ import { VideosModule } from './videos.module';
 const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
 describe('VideoDeliveryService (integration)', () => {
+  let moduleRef: TestingModule;
   let service: VideoDeliveryService;
   let storage: StorageService;
   let dataSource: DataSource;
@@ -30,7 +31,7 @@ describe('VideoDeliveryService (integration)', () => {
   const content = Buffer.alloc(4096, 5);
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
+    moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
           isGlobal: true,
@@ -47,7 +48,8 @@ describe('VideoDeliveryService (integration)', () => {
   });
 
   afterAll(async () => {
-    await dataSource.destroy();
+    // Closes the DataSource and the BullMQ connection from QueueModule.
+    await moduleRef.close();
   });
 
   beforeEach(async () => {

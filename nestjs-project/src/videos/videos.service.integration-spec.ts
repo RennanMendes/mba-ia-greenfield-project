@@ -1,5 +1,5 @@
 import { ConfigModule } from '@nestjs/config';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
@@ -20,6 +20,7 @@ import { VideosService } from './videos.service';
 const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
 describe('VideosService (integration)', () => {
+  let moduleRef: TestingModule;
   let service: VideosService;
   let dataSource: DataSource;
   let ownerId: string;
@@ -27,7 +28,7 @@ describe('VideosService (integration)', () => {
   let video: Video;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
+    moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
           isGlobal: true,
@@ -42,7 +43,8 @@ describe('VideosService (integration)', () => {
   });
 
   afterAll(async () => {
-    await dataSource.destroy();
+    // Closes the DataSource and the BullMQ connection from QueueModule.
+    await moduleRef.close();
   });
 
   beforeEach(async () => {
