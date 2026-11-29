@@ -35,12 +35,11 @@ describe('Database migrations (integration)', () => {
 
     await dataSource.initialize();
 
-    await Promise.all([
-      ...MANAGED_TABLES.map((table) =>
-        dataSource.query(`DROP TABLE IF EXISTS "${table}" CASCADE`),
-      ),
-      dataSource.query(`DROP TABLE IF EXISTS "migrations" CASCADE`),
-    ]);
+    // One statement: parallel DROPs of FK-related tables deadlock each other.
+    const tables = [...MANAGED_TABLES, 'migrations']
+      .map((table) => `"${table}"`)
+      .join(', ');
+    await dataSource.query(`DROP TABLE IF EXISTS ${tables} CASCADE`);
     // DROP TABLE leaves enum types behind; a previous aborted run would make
     // the migrations fail with "type already exists".
     await dataSource.query(
@@ -51,8 +50,12 @@ describe('Database migrations (integration)', () => {
   afterAll(async () => {
     // The second test undoes the last migration, leaving token tables missing.
     // Re-apply so the shared DB is fully migrated when subsequent suites run.
-    await dataSource.runMigrations();
-    await dataSource.destroy();
+    try {
+      await dataSource.runMigrations();
+    } finally {
+      // Always release the connection, or a failure here hangs Jest.
+      await dataSource.destroy();
+    }
   });
 
   it('should apply all migrations and create all five tables', async () => {
