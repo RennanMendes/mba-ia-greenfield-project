@@ -88,4 +88,54 @@ describe('JwtAuthGuard', () => {
     });
     await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
   });
+
+  describe('@OptionalAuth() routes', () => {
+    beforeEach(() => {
+      mockReflector.getAllAndOverride.mockImplementation((key: string) =>
+        key === 'isOptionalAuth' ? true : false,
+      );
+    });
+
+    it('passes anonymously when the Authorization header is missing', async () => {
+      const request: Record<string, unknown> = { headers: {} };
+
+      await expect(guard.canActivate(makeContext(request))).resolves.toBe(true);
+      expect(request.user).toBeUndefined();
+    });
+
+    it('attaches the payload when the token is valid', async () => {
+      const token = jwtService.sign({ sub: 'user-1', email: 'a@example.com' });
+      const request: Record<string, unknown> = {
+        headers: { authorization: `Bearer ${token}` },
+      };
+
+      await expect(guard.canActivate(makeContext(request))).resolves.toBe(true);
+      expect(request.user).toMatchObject({
+        sub: 'user-1',
+        email: 'a@example.com',
+      });
+    });
+
+    it('treats an expired token as anonymous', async () => {
+      const expired = jwtService.sign(
+        { sub: 'user-1', email: 'a@example.com' },
+        { expiresIn: -60 },
+      );
+      const request: Record<string, unknown> = {
+        headers: { authorization: `Bearer ${expired}` },
+      };
+
+      await expect(guard.canActivate(makeContext(request))).resolves.toBe(true);
+      expect(request.user).toBeUndefined();
+    });
+
+    it('treats a malformed token as anonymous', async () => {
+      const request: Record<string, unknown> = {
+        headers: { authorization: 'Bearer garbage' },
+      };
+
+      await expect(guard.canActivate(makeContext(request))).resolves.toBe(true);
+      expect(request.user).toBeUndefined();
+    });
+  });
 });

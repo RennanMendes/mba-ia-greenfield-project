@@ -128,4 +128,57 @@ describe('exportSpec (integration)', () => {
       }
     }
   });
+
+  describe('videos', () => {
+    type Operation = Record<string, unknown>;
+    const paths = () =>
+      document.paths as Record<string, Record<string, Operation>>;
+
+    it.each([
+      ['post', '/videos/uploads'],
+      ['post', '/videos/{publicId}/upload/parts'],
+      ['get', '/videos/{publicId}/upload/parts'],
+      ['post', '/videos/{publicId}/upload/complete'],
+      ['delete', '/videos/{publicId}/upload'],
+      ['get', '/videos/{publicId}'],
+      ['get', '/videos/{publicId}/stream'],
+      ['get', '/videos/{publicId}/download'],
+      ['get', '/videos/{publicId}/thumbnail'],
+    ])('documents %s %s', (method, path) => {
+      const operation = paths()[path]?.[method];
+
+      expect(operation).toBeDefined();
+      expect(operation.tags).toEqual(['videos']);
+      expect((operation.summary as string).length).toBeGreaterThan(0);
+    });
+
+    it.each([
+      ['post', '/videos/uploads'],
+      ['post', '/videos/{publicId}/upload/parts'],
+      ['get', '/videos/{publicId}/upload/parts'],
+      ['post', '/videos/{publicId}/upload/complete'],
+      ['delete', '/videos/{publicId}/upload'],
+    ])('marks %s %s as authenticated', (method, path) => {
+      expect(paths()[path][method].security).toEqual([{ 'access-token': [] }]);
+    });
+
+    it.each([
+      ['get', '/videos/{publicId}'],
+      ['get', '/videos/{publicId}/stream'],
+      ['get', '/videos/{publicId}/download'],
+      ['get', '/videos/{publicId}/thumbnail'],
+    ])('does not require a token on %s %s', (method, path) => {
+      expect(paths()[path][method].security).toBeUndefined();
+    });
+
+    it('describes the response DTOs of the video routes', () => {
+      const components = document.components as Record<string, unknown>;
+      const schemas = components.schemas as Record<string, unknown>;
+
+      expect(schemas).toHaveProperty('VideoResponseDto');
+      expect(schemas).toHaveProperty('InitUploadResponseDto');
+      expect(schemas).toHaveProperty('DeliveryUrlResponseDto');
+      expect(schemas).toHaveProperty('PresignPartsResponseDto');
+    });
+  });
 });
