@@ -2,7 +2,7 @@ import { getQueueToken } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { VIDEO_QUEUE } from '../queue/queue.constants';
 import { ConfigModule } from '@nestjs/config';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
@@ -25,6 +25,7 @@ import { VideosModule } from './videos.module';
 const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
 describe('VideoUploadsService (integration)', () => {
+  let moduleRef: TestingModule;
   let service: VideoUploadsService;
   let storage: StorageService;
   let queue: Queue;
@@ -33,7 +34,7 @@ describe('VideoUploadsService (integration)', () => {
   let channelId: string;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
+    moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
           isGlobal: true,
@@ -52,7 +53,8 @@ describe('VideoUploadsService (integration)', () => {
 
   afterAll(async () => {
     await queue.obliterate({ force: true });
-    await dataSource.destroy();
+    // Closes the DataSource and the BullMQ connection from QueueModule.
+    await moduleRef.close();
   });
 
   beforeEach(async () => {

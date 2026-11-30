@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ConfigModule } from '@nestjs/config';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UnrecoverableError } from 'bullmq';
 import { DataSource } from 'typeorm';
@@ -31,6 +31,7 @@ import { VideoProcessingService } from './video-processing.service';
 const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
 describe('VideoProcessingService (integration)', () => {
+  let moduleRef: TestingModule;
   let service: VideoProcessingService;
   let storage: StorageService;
   let dataSource: DataSource;
@@ -39,7 +40,7 @@ describe('VideoProcessingService (integration)', () => {
   let fixture: Buffer;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
+    moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
           isGlobal: true,
@@ -61,7 +62,9 @@ describe('VideoProcessingService (integration)', () => {
 
   afterAll(async () => {
     await rm(tempDir, { recursive: true, force: true });
-    await dataSource.destroy();
+    // Closes the DataSource and the BullMQ queue connection opened by
+    // VideoProcessingModule (via QueueModule); leaving it open hangs Jest.
+    await moduleRef.close();
   });
 
   beforeEach(async () => {

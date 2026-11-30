@@ -113,6 +113,8 @@
 - **Observations:** 
   - `VideoQueueProducer.enqueueProcessing` removes a retained *failed* job with the same id first: otherwise `queue.add` silently ignores the duplicate jobId and the reaper could never re-enqueue that video.
   - `VideoProcessingModule` now imports `QueueModule`; the reaper scheduler registers in the worker only (API does not import this module).
+  - Post-phase fix (`bugfix/phase-03-test-teardown`): `video-processing.service.integration-spec.ts` destroyed only the DataSource, so the BullMQ connection opened through `QueueModule` stayed open and `npm test` never exited after all suites passed. The suite now calls `moduleRef.close()` in `afterAll`; the same fix was applied to `videos.service`, `video-uploads.service` and `video-delivery.service` integration specs, which import `VideosModule` (and through it `QueueModule`).
+  - Post-phase fix (same branch): `migrations.integration-spec.ts` dropped the tables with parallel `DROP TABLE … CASCADE` queries, which intermittently deadlocked once `videos` (FK → `channels`) joined the list; a failed `afterAll` then skipped `dataSource.destroy()` and hung Jest. The tables are now dropped in a single statement and `destroy()` runs in a `finally`.
 
 ### SI-03.16
 - **Status:** completed
